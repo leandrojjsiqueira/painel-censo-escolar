@@ -545,6 +545,60 @@ def formatar_legenda_filtros(ano_inicio, ano_fim, municipio_sel, nre_sel, dep_se
         return f"{texto_base} - {' | '.join(partes_filtros)}"
     return texto_base
 
+def formatar_resumo_escolas_encontradas(
+    qtd_escolas,
+    ano_inicio,
+    ano_fim=None,
+    nre=None,
+    municipio=None,
+    localizacao=None,
+    cod_inep=None,
+    escola=None,
+    parceira=None,
+    rede=None,
+    area_curso=None,
+    nome_curso=None
+):
+    termo_escola = "escola encontrada" if qtd_escolas == 1 else "escolas encontradas"
+    
+    if ano_fim is not None and str(ano_inicio) != str(ano_fim):
+        periodo_txt = f"de {ano_inicio} a {ano_fim}"
+    else:
+        periodo_txt = f"em {ano_inicio}"
+
+    cabecalho = f"{fmt_num(qtd_escolas)} {termo_escola} {periodo_txt}"
+
+    filtros_ativos = []
+    if nre and nre not in ["Todas", "Todos"]:
+        filtros_ativos.append(f"NRE - {nre}")
+    if municipio and municipio not in ["Todas", "Todos"]:
+        filtros_ativos.append(f"Município - {municipio}")
+    if localizacao and localizacao not in ["Todas", "Todos"]:
+        filtros_ativos.append(f"Localização - {localizacao}")
+    if cod_inep and str(cod_inep) not in ["Todas", "Todos"]:
+        filtros_ativos.append(f"Cod INEP (MEC) - {cod_inep}")
+    if escola and escola not in ["Todas", "Todos"]:
+        filtros_ativos.append(f"Escola - {escola}")
+    if parceira and parceira not in ["Todas", "Todos"]:
+        filtros_ativos.append(f"Escolas Parceiras - {parceira}")
+    if rede:
+        rede_str = ", ".join(rede) if isinstance(rede, list) else str(rede)
+        if rede_str and rede_str not in ["Todas", "Todos"]:
+            filtros_ativos.append(f"Rede - {rede_str}")
+    if area_curso and area_curso not in ["Todas", "Todos"]:
+        filtros_ativos.append(f"Área do Curso - {area_curso}")
+    if nome_curso and nome_curso not in ["Todas", "Todos"]:
+        filtros_ativos.append(f"Nome do Curso - {nome_curso}")
+
+    if filtros_ativos:
+        if len(filtros_ativos) > 1 and (area_curso not in [None, "Todas", "Todos"] or nome_curso not in [None, "Todas", "Todos"]):
+            corpo = ", ".join(filtros_ativos[:-1]) + f" e {filtros_ativos[-1]}"
+        else:
+            corpo = ", ".join(filtros_ativos)
+        return f"**{cabecalho}:** {corpo}"
+    
+    return f"**{cabecalho}**"
+
 def criar_filtro_checkboxes(titulo, opcoes, chave, default=None, valor_padrao=None):
     if not opcoes:
         return []
@@ -1010,8 +1064,6 @@ def consultar_somas_metricas_parquet(caminho_parquet, where_clause, colunas):
     if not colunas:
         return {}
 
-    # Sem COALESCE: se tudo for NULL/vazio no ano, o SUM retorna NULL (None)
-    # Se houver zeros preenchidos, o SUM retorna 0.0
     expressoes = [
         f"SUM(TRY_CAST({identificador_sql(col)} AS DOUBLE)) AS {identificador_sql(col)}"
         for col in colunas
@@ -1464,6 +1516,32 @@ with aba_escolas:
                 else:
                     ano_totais_visualizacao = ano_esc[0] if ano_esc else None
 
+                where_tabela = montar_where_escolas(
+                    where_clause_filtros_escolas,
+                    anos=[ano_totais_visualizacao] if ano_totais_visualizacao else ano_esc,
+                    nre=nre_t_sel,
+                    municipio=mun_t_sel,
+                    dependencias=dep_t_sel,
+                    localizacao=loc_t_sel,
+                    codigo=cod_t_sel,
+                    nome=nome_t_sel,
+                    poder_publico=reg_t_sel
+                )
+
+                qtd_esc_t1, _ = consultar_contagens_escolas(CAMINHO_ESCOLAS_PARQUET, where_tabela)
+                resumo_t1 = formatar_resumo_escolas_encontradas(
+                    qtd_escolas=qtd_esc_t1,
+                    ano_inicio=ano_totais_visualizacao if ano_totais_visualizacao else formatar_anos(ano_esc),
+                    nre=nre_t_sel,
+                    municipio=mun_t_sel,
+                    localizacao=loc_t_sel,
+                    cod_inep=cod_t_sel,
+                    escola=nome_t_sel,
+                    parceira=reg_t_sel,
+                    rede=dep_t_sel
+                )
+                st.info(f"🏫 {resumo_t1}")
+
                 st.markdown("---")
                 st.markdown("##### Selecione as métricas que deseja exibir nas tabelas abaixo:")
                 
@@ -1488,18 +1566,6 @@ with aba_escolas:
                 }
 
                 if grupos_metricas_a1:
-                    where_tabela = montar_where_escolas(
-                        where_clause_filtros_escolas,
-                        anos=[ano_totais_visualizacao] if ano_totais_visualizacao else ano_esc,
-                        nre=nre_t_sel,
-                        municipio=mun_t_sel,
-                        dependencias=dep_t_sel,
-                        localizacao=loc_t_sel,
-                        codigo=cod_t_sel,
-                        nome=nome_t_sel,
-                        poder_publico=reg_t_sel
-                    )
-
                     colunas_para_somar = []
                     for _titulo, (selecionados, opcoes) in grupos_metricas_a1.items():
                         inverso = {rotulo: sufixo for sufixo, rotulo in opcoes.items()}
@@ -1665,6 +1731,37 @@ with aba_escolas:
                 with g_c7: 
                     dep_esc_graf = criar_filtro_checkboxes("Rede", op_dep_g1, "dep_g1")
 
+                anos_grafico = [
+                    str(a) for a in (ano_esc or anos_disponiveis)
+                    if anos_selecionados[0] <= int(a) <= anos_selecionados[1]
+                ]
+                where_grafico = montar_where_escolas(
+                    where_clause_filtros_escolas,
+                    nre=nre_esc_graf,
+                    municipio=mun_esc_graf,
+                    dependencias=dep_esc_graf,
+                    localizacao=loc_esc_graf,
+                    codigo=cod_esc_sel_g,
+                    nome=nome_esc_sel_g,
+                    poder_publico=reg_g_sel
+                )
+
+                where_contagem_g1 = montar_where_escolas(where_grafico, anos=anos_grafico)
+                qtd_esc_g1, _ = consultar_contagens_escolas(CAMINHO_ESCOLAS_PARQUET, where_contagem_g1)
+                resumo_g1 = formatar_resumo_escolas_encontradas(
+                    qtd_escolas=qtd_esc_g1,
+                    ano_inicio=anos_selecionados[0],
+                    ano_fim=anos_selecionados[1],
+                    nre=nre_esc_graf,
+                    municipio=mun_esc_graf,
+                    localizacao=loc_esc_graf,
+                    cod_inep=cod_esc_sel_g,
+                    escola=nome_esc_sel_g,
+                    parceira=reg_g_sel,
+                    rede=dep_esc_graf
+                )
+                st.info(f"{resumo_g1}")
+
                 st.markdown("##### Métrica Específica para o Gráfico")
                 
                 grupos_opcoes_g = construir_opcoes_metricas_qt(colunas_escolas)[0]
@@ -1688,21 +1785,6 @@ with aba_escolas:
                 }
 
                 if grupos_metricas_a2:
-                    anos_grafico = [
-                        str(a) for a in (ano_esc or anos_disponiveis)
-                        if anos_selecionados[0] <= int(a) <= anos_selecionados[1]
-                    ]
-                    where_grafico = montar_where_escolas(
-                        where_clause_filtros_escolas,
-                        nre=nre_esc_graf,
-                        municipio=mun_esc_graf,
-                        dependencias=dep_esc_graf,
-                        localizacao=loc_esc_graf,
-                        codigo=cod_esc_sel_g,
-                        nome=nome_esc_sel_g,
-                        poder_publico=reg_g_sel
-                    )
-
                     for titulo_grupo, (selecionados_grupo, opcoes_grupo) in grupos_metricas_a2.items():
                         sufixos_grupo = extrair_chaves_por_rotulos(selecionados_grupo, opcoes_grupo)
                         if not sufixos_grupo:
@@ -1801,7 +1883,7 @@ with aba_escolas:
                             
                             span_mat = raw_max_mat - raw_min_mat
                             step_mat = span_mat / 4.0 if span_mat > 0 else 1.0
-                            min_v_mat = max(0.0, raw_min_mat - step_mat) # Trava o mínimo em 0 no mínimo
+                            min_v_mat = max(0.0, raw_min_mat - step_mat)
                             max_v_mat = raw_max_mat + step_mat
                             dtick_mat = max(1, math.ceil((max_v_mat - min_v_mat) / 6.0))
 
@@ -1818,7 +1900,7 @@ with aba_escolas:
                             
                             span_tur = raw_max_tur - raw_min_tur
                             step_tur = span_tur / 4.0 if span_tur > 0 else 1.0
-                            min_v_tur = max(0.0, raw_min_tur - step_tur) # Trava o mínimo em 0 no mínimo
+                            min_v_tur = max(0.0, raw_min_tur - step_tur)
                             max_v_tur = raw_max_tur + step_tur
                             dtick_tur = max(1, math.ceil((max_v_tur - min_v_tur) / 6.0))
 
@@ -1981,7 +2063,6 @@ def obter_opcoes_area_curso(df, chave_area, chave_curso):
     area_atual = st.session_state.get(chave_area, "Todas")
     curso_atual = st.session_state.get(chave_curso, "Todas")
 
-    # Evita manter uma combinação antiga/inexistente após mudança da base ou filtros.
     if (
         area_atual not in [None, "", "Todas", "Todos"]
         and curso_atual not in [None, "", "Todas", "Todos"]
@@ -2021,6 +2102,58 @@ def obter_opcoes_area_curso(df, chave_area, chave_curso):
         )
 
     return op_areas, op_cursos
+
+
+def filtrar_df_tecnicos_cruzado(
+    df,
+    anos=None,
+    nre=None,
+    municipio=None,
+    localizacao=None,
+    codigo=None,
+    nome=None,
+    dependencias=None,
+    area_curso=None,
+    nome_curso=None
+):
+    df_out = df
+    if df_out.empty:
+        return df_out
+
+    if anos:
+        anos_str = [str(a) for a in (anos if isinstance(anos, (list, tuple, set)) else [anos])]
+        s_ano = df_out["NU_ANO_CENSO"].astype(str).str.split(".").str[0].str.strip()
+        df_out = df_out[s_ano.isin(anos_str)]
+
+    if nre and nre not in ["Todas", "Todos"] and "NO_NRE" in df_out.columns:
+        df_out = df_out[df_out["NO_NRE"].astype(str).str.strip() == str(nre).strip()]
+
+    if municipio and municipio not in ["Todas", "Todos"] and "NO_MUNICIPIO" in df_out.columns:
+        df_out = df_out[df_out["NO_MUNICIPIO"].astype(str).str.strip() == str(municipio).strip()]
+
+    if localizacao and localizacao not in ["Todas", "Todos"] and "TP_LOCALIZACAO" in df_out.columns:
+        loc_id = str(localizacao).split(" - ")[0].strip()
+        df_out = df_out[df_out["TP_LOCALIZACAO"].astype(str).str.split(".").str[0].str.strip() == loc_id]
+
+    if dependencias and "TP_DEPENDENCIA" in df_out.columns:
+        deps_ids = [str(d).split(" - ")[0].strip() for d in dependencias]
+        df_out = df_out[df_out["TP_DEPENDENCIA"].astype(str).str.split(".").str[0].str.strip().isin(deps_ids)]
+
+    if codigo and str(codigo) not in ["Todos", "Todas"] and "CO_ENTIDADE" in df_out.columns:
+        cod_id = str(codigo).split(".")[0].strip()
+        df_out = df_out[df_out["CO_ENTIDADE"].astype(str).str.split(".").str[0].str.strip() == cod_id]
+
+    if nome and nome not in ["Todas", "Todos"] and "NO_ENTIDADE" in df_out.columns:
+        df_out = df_out[df_out["NO_ENTIDADE"].astype(str).str.strip() == str(nome).strip()]
+
+    if area_curso and area_curso not in ["Todas", "Todos"] and "NO_AREA_CURSO_PROFISSIONAL" in df_out.columns:
+        df_out = df_out[df_out["NO_AREA_CURSO_PROFISSIONAL"].astype(str).str.strip() == str(area_curso).strip()]
+
+    if nome_curso and nome_curso not in ["Todas", "Todos"] and "NO_CURSO_EDUC_PROFISSIONAL" in df_out.columns:
+        df_out = df_out[df_out["NO_CURSO_EDUC_PROFISSIONAL"].astype(str).str.strip() == str(nome_curso).strip()]
+
+    return df_out
+
 
 with aba_tecnicos:
     with st.expander("📶 **Painel de Filtros - Cursos Técnicos**", expanded=True):
@@ -2181,9 +2314,35 @@ with aba_tecnicos:
                 cur_loc_tt = st.session_state.get("loc_t_v2", "Todas")
                 cur_cod_tt = st.session_state.get("cod_t_busca_v2", "Todos")
                 cur_nome_tt = st.session_state.get("nome_t_busca_v2", "Todas")
+                cur_area_tt = st.session_state.get("sel_area_inst", "Todas")
+                cur_curso_tt = st.session_state.get("sel_nome_curso_inst", "Todas")
+
+                if len(ano_tec) > 1:
+                    opcoes_anos_tec_totais = list(ano_tec)
+                    if (
+                        "ano_totais_visualizacao_tec" not in st.session_state
+                        or st.session_state["ano_totais_visualizacao_tec"] not in opcoes_anos_tec_totais
+                    ):
+                        st.session_state["ano_totais_visualizacao_tec"] = opcoes_anos_tec_totais[0]
+                    ano_ativo_tt = st.session_state["ano_totais_visualizacao_tec"]
+                else:
+                    ano_ativo_tt = ano_tec[0] if ano_tec else None
+
+                df_base_para_escolas = filtrar_df_tecnicos_cruzado(
+                    df_tecnicos,
+                    anos=ano_ativo_tt,
+                    area_curso=cur_area_tt,
+                    nome_curso=cur_curso_tt
+                )
 
                 op_nre_tt, op_mun_tt, op_dep_tt, op_loc_tt, op_cod_tt, op_nome_tt, _ = get_opcoes_cruzadas_completas(
-                    df_tecnicos, nre_sel=cur_nre_tt, mun_sel=cur_mun_tt, dep_sel=cur_dep_tt, loc_sel=cur_loc_tt, cod_sel=cur_cod_tt, nome_sel=cur_nome_tt
+                    df_base_para_escolas,
+                    nre_sel=cur_nre_tt,
+                    mun_sel=cur_mun_tt,
+                    dep_sel=cur_dep_tt,
+                    loc_sel=cur_loc_tt,
+                    cod_sel=cur_cod_tt,
+                    nome_sel=cur_nome_tt
                 )
 
                 t_tc1, t_tc2, t_tc3, t_tc4, t_tc5, t_tc6 = st.columns(6)
@@ -2196,32 +2355,36 @@ with aba_tecnicos:
                 with t_tc4: 
                     cod_t_sel_tec = criar_filtro_selectbox("Código INEP (MEC)", op_cod_tt, "cod_t_busca_v2", "Todos")
                 with t_tc5: 
-                    nome_t_sel_tec = criar_filtro_selectbox("Nome da Escola", op_nome_tt, "nome_t_busca_v2", "Todas", on_change=selecionar_inep_pelo_nome, args=(df_tecnicos, "nome_t_busca_v2", "cod_t_busca_v2", "Todas"))
+                    nome_t_sel_tec = criar_filtro_selectbox("Nome da Escola", op_nome_tt, "nome_t_busca_v2", "Todas", on_change=selecionar_inep_pelo_nome, args=(df_base_para_escolas, "nome_t_busca_v2", "cod_t_busca_v2", "Todas"))
                 with t_tc6: 
                     dep_t_sel_tec = criar_filtro_checkboxes("Rede", op_dep_tt, "dep_t_v2")
 
                 if len(ano_tec) > 1:
-                    opcoes_anos_tec_totais = list(ano_tec)
-                    if (
-                        "ano_totais_visualizacao_tec" not in st.session_state
-                        or st.session_state["ano_totais_visualizacao_tec"] not in opcoes_anos_tec_totais
-                    ):
-                        st.session_state["ano_totais_visualizacao_tec"] = opcoes_anos_tec_totais[0]
-
                     ano_totais_tec_vis = st.selectbox(
                         "Visualizar Ano:",
-                        options=opcoes_anos_tec_totais,
+                        options=list(ano_tec),
                         key="ano_totais_visualizacao_tec"
                     )
                 else:
-                    ano_totais_tec_vis = ano_tec[0] if ano_tec else None
+                    ano_totais_tec_vis = ano_ativo_tt
 
                 st.markdown("---")
                 st.markdown("##### Descrição do Curso")
                 d_col1, d_col2 = st.columns(2)
                 
+                df_base_para_cursos = filtrar_df_tecnicos_cruzado(
+                    df_tecnicos,
+                    anos=ano_totais_tec_vis,
+                    nre=nre_t_sel_tec,
+                    municipio=mun_t_sel_tec,
+                    localizacao=loc_t_sel_tec,
+                    codigo=cod_t_sel_tec,
+                    nome=nome_t_sel_tec,
+                    dependencias=dep_t_sel_tec
+                )
+
                 op_areas_tec, op_nomes_cursos_tec = obter_opcoes_area_curso(
-                    df_tecnicos, "sel_area_inst", "sel_nome_curso_inst"
+                    df_base_para_cursos, "sel_area_inst", "sel_nome_curso_inst"
                 )
 
                 with d_col1:
@@ -2235,6 +2398,27 @@ with aba_tecnicos:
                         op_nomes_cursos_tec, "sel_nome_curso_inst", "Todas"
                     )
 
+                df_ano_calc_tec = filtrar_df_tecnicos_cruzado(
+                    df_base_para_cursos,
+                    area_curso=sel_area_inst,
+                    nome_curso=sel_nome_curso_inst
+                )
+
+                qtd_esc_t2 = df_ano_calc_tec["CO_ENTIDADE"].nunique() if (not df_ano_calc_tec.empty and "CO_ENTIDADE" in df_ano_calc_tec.columns) else 0
+                resumo_t2 = formatar_resumo_escolas_encontradas(
+                    qtd_escolas=qtd_esc_t2,
+                    ano_inicio=ano_totais_tec_vis if ano_totais_tec_vis else formatar_anos(ano_tec),
+                    nre=nre_t_sel_tec,
+                    municipio=mun_t_sel_tec,
+                    localizacao=loc_t_sel_tec,
+                    cod_inep=cod_t_sel_tec,
+                    escola=nome_t_sel_tec,
+                    rede=dep_t_sel_tec,
+                    area_curso=sel_area_inst,
+                    nome_curso=sel_nome_curso_inst
+                )
+                st.info(f"{resumo_t2}")
+
                 st.markdown("---")
                 st.markdown("##### Selecione as métricas que deseja exibir nas tabelas abaixo:")
                 
@@ -2246,34 +2430,7 @@ with aba_tecnicos:
 
                 tem_metricas_gerais = bool(sel_qtd_tec or sel_mat_tec)
 
-                # Área e Nome do Curso são filtros: sozinhos não disparam cálculos.
-                # Os totais só são calculados quando ao menos uma métrica é selecionada.
                 if tem_metricas_gerais:
-                    df_vis_tec_dinamica = df_tecnicos.copy()
-                    if nre_t_sel_tec and nre_t_sel_tec not in ["Todas", "Todos"] and "NO_NRE" in df_vis_tec_dinamica.columns:
-                        df_vis_tec_dinamica = df_vis_tec_dinamica[df_vis_tec_dinamica["NO_NRE"].astype(str).str.strip() == nre_t_sel_tec]
-                    if mun_t_sel_tec and mun_t_sel_tec not in ["Todas", "Todos"]:
-                        df_vis_tec_dinamica = df_vis_tec_dinamica[df_vis_tec_dinamica["NO_MUNICIPIO"].astype(str).str.strip() == mun_t_sel_tec]
-                    if loc_t_sel_tec and loc_t_sel_tec not in ["Todas", "Todos"]:
-                        loc_vt_id = str(loc_t_sel_tec).split(' - ')[0].strip()
-                        df_vis_tec_dinamica = df_vis_tec_dinamica[df_vis_tec_dinamica["TP_LOCALIZACAO"].astype(str).str.split('.').str[0].str.strip() == loc_vt_id]
-                    if dep_t_sel_tec:
-                        deps_vt_ids = [str(d.split(' - ')[0]) for d in dep_t_sel_tec]
-                        df_vis_tec_dinamica = df_vis_tec_dinamica[df_vis_tec_dinamica["TP_DEPENDENCIA"].astype(str).str.split('.').str[0].str.strip().isin(deps_vt_ids)]
-                    if cod_t_sel_tec and cod_t_sel_tec != "Todos":
-                        cod_limpo_t2 = str(cod_t_sel_tec).split('.')[0].strip()
-                        df_vis_tec_dinamica = df_vis_tec_dinamica[df_vis_tec_dinamica["CO_ENTIDADE"].astype(str).str.split('.').str[0].str.strip() == cod_limpo_t2]
-                    if nome_t_sel_tec and nome_t_sel_tec not in ["Todas", "Todos"]:
-                        df_vis_tec_dinamica = df_vis_tec_dinamica[df_vis_tec_dinamica["NO_ENTIDADE"].astype(str).str.strip() == nome_t_sel_tec]
-
-                    if sel_area_inst != "Todas" and "NO_AREA_CURSO_PROFISSIONAL" in df_vis_tec_dinamica.columns:
-                        df_vis_tec_dinamica = df_vis_tec_dinamica[df_vis_tec_dinamica["NO_AREA_CURSO_PROFISSIONAL"].astype(str).str.strip() == sel_area_inst]
-                    if sel_nome_curso_inst != "Todas" and "NO_CURSO_EDUC_PROFISSIONAL" in df_vis_tec_dinamica.columns:
-                        df_vis_tec_dinamica = df_vis_tec_dinamica[df_vis_tec_dinamica["NO_CURSO_EDUC_PROFISSIONAL"].astype(str).str.strip() == sel_nome_curso_inst]
-
-                    anos_vt_serie = df_vis_tec_dinamica["NU_ANO_CENSO"].astype(str).str.split(".").str[0].str.strip() if not df_vis_tec_dinamica.empty else pd.Series()
-                    df_ano_calc_tec = df_vis_tec_dinamica[anos_vt_serie == str(ano_totais_tec_vis)] if ano_totais_tec_vis else df_vis_tec_dinamica
-
                     grupos_metricas_tec = {}
                     if sel_qtd_tec: grupos_metricas_tec["Quantidade de Cursos"] = (sel_qtd_tec, OPCOES_CURSOS_QTD)
                     if sel_mat_tec: grupos_metricas_tec["Quantidade de Matrículas"] = (sel_mat_tec, OPCOES_CURSOS_MAT)
@@ -2343,7 +2500,6 @@ with aba_tecnicos:
                                             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                             key=f"dl_exp_{safe_file_name_tec}"
                                         )
-
                 else:
                     st.info("ℹ️ Selecione ao menos uma métrica acima para exibir as tabelas de totais. Área e Nome do Curso funcionam apenas como filtros.")
 
@@ -2379,9 +2535,26 @@ with aba_tecnicos:
                 cur_loc_g2 = st.session_state.get("loc_g2", "Todas")
                 cur_cod_g2 = st.session_state.get("cod_tec_busca_g2", "Todos")
                 cur_nome_g2 = st.session_state.get("nome_tec_busca_g2", "Todas")
+                cur_area_g2 = st.session_state.get("sel_area_graf", "Todas")
+                cur_curso_g2 = st.session_state.get("sel_nome_curso_graf", "Todas")
+
+                anos_intervalo_g2 = list(range(anos_tec_sel[0], anos_tec_sel[1] + 1))
+
+                df_base_escolas_g2 = filtrar_df_tecnicos_cruzado(
+                    df_tecnicos,
+                    anos=anos_intervalo_g2,
+                    area_curso=cur_area_g2,
+                    nome_curso=cur_curso_g2
+                )
 
                 op_nre_g2, op_mun_g2, op_dep_g2, op_loc_g2, op_cod_g2, op_nome_g2, _ = get_opcoes_cruzadas_completas(
-                    df_tecnicos, nre_sel=cur_nre_g2, mun_sel=cur_mun_g2, dep_sel=cur_dep_g2, loc_sel=cur_loc_g2, cod_sel=cur_cod_g2, nome_sel=cur_nome_g2
+                    df_base_escolas_g2,
+                    nre_sel=cur_nre_g2,
+                    mun_sel=cur_mun_g2,
+                    dep_sel=cur_dep_g2,
+                    loc_sel=cur_loc_g2,
+                    cod_sel=cur_cod_g2,
+                    nome_sel=cur_nome_g2
                 )
 
                 g_t1, g_t2, g_t3, g_t4, g_t5, g_t6 = st.columns(6)
@@ -2394,15 +2567,26 @@ with aba_tecnicos:
                 with g_t4: 
                     cod_tec_sel_g = criar_filtro_selectbox("Código INEP (MEC)", op_cod_g2, "cod_tec_busca_g2", "Todos")
                 with g_t5: 
-                    nome_tec_sel_g = criar_filtro_selectbox("Nome da Escola",op_nome_g2, "nome_tec_busca_g2", "Todas",on_change=selecionar_inep_pelo_nome,args=(df_tecnicos, "nome_tec_busca_g2", "cod_tec_busca_g2", "Todas"))
+                    nome_tec_sel_g = criar_filtro_selectbox("Nome da Escola", op_nome_g2, "nome_tec_busca_g2", "Todas", on_change=selecionar_inep_pelo_nome, args=(df_base_escolas_g2, "nome_tec_busca_g2", "cod_tec_busca_g2", "Todas"))
                 with g_t6: 
                     dep_tec_graf = criar_filtro_checkboxes("Rede", op_dep_g2, "dep_g2")
 
                 st.markdown("##### Descrição do Curso")
                 gd1, gd2 = st.columns(2)
                 
+                df_base_cursos_g2 = filtrar_df_tecnicos_cruzado(
+                    df_tecnicos,
+                    anos=anos_intervalo_g2,
+                    nre=nre_tec_graf,
+                    municipio=mun_tec_graf,
+                    localizacao=loc_tec_graf,
+                    codigo=cod_tec_sel_g,
+                    nome=nome_tec_sel_g,
+                    dependencias=dep_tec_graf
+                )
+
                 op_areas_graf, op_nomes_graf = obter_opcoes_area_curso(
-                    df_tecnicos, "sel_area_graf", "sel_nome_curso_graf"
+                    df_base_cursos_g2, "sel_area_graf", "sel_nome_curso_graf"
                 )
 
                 with gd1:
@@ -2415,6 +2599,31 @@ with aba_tecnicos:
                         "Nome do Curso (NO_CURSO_EDUC_PROFISSIONAL)",
                         op_nomes_graf, "sel_nome_curso_graf", "Todas"
                     )
+
+                df_graf_tec_base = filtrar_df_tecnicos_cruzado(
+                    df_base_cursos_g2,
+                    area_curso=sel_area_graf,
+                    nome_curso=sel_nome_curso_graf
+                )
+                if not df_graf_tec_base.empty:
+                    df_graf_tec_base = df_graf_tec_base.copy()
+                    df_graf_tec_base['ANO_INT'] = df_graf_tec_base['NU_ANO_CENSO'].astype(str).str.split('.').str[0].astype(int)
+
+                qtd_esc_g2 = df_graf_tec_base["CO_ENTIDADE"].nunique() if (not df_graf_tec_base.empty and "CO_ENTIDADE" in df_graf_tec_base.columns) else 0
+                resumo_g2 = formatar_resumo_escolas_encontradas(
+                    qtd_escolas=qtd_esc_g2,
+                    ano_inicio=anos_tec_sel[0],
+                    ano_fim=anos_tec_sel[1],
+                    nre=nre_tec_graf,
+                    municipio=mun_tec_graf,
+                    localizacao=loc_tec_graf,
+                    cod_inep=cod_tec_sel_g,
+                    escola=nome_tec_sel_g,
+                    rede=dep_tec_graf,
+                    area_curso=sel_area_graf,
+                    nome_curso=sel_nome_curso_graf
+                )
+                st.info(f"{resumo_g2}")
 
                 st.markdown("##### Métrica Específica para o Gráfico")
                 
@@ -2429,35 +2638,6 @@ with aba_tecnicos:
                 if sel_mat_tec_graf: grupos_metricas_tec_graf["Quantidade de Matrículas"] = (sel_mat_tec_graf, OPCOES_CURSOS_MAT)
 
                 if grupos_metricas_tec_graf:
-                    df_graf_tec_base = df_tecnicos.copy()
-                    if not df_graf_tec_base.empty:
-                        df_graf_tec_base['ANO_INT'] = df_graf_tec_base['NU_ANO_CENSO'].astype(str).str.split('.').str[0].astype(int)
-                        df_graf_tec_base = df_graf_tec_base[
-                            (df_graf_tec_base['ANO_INT'] >= anos_tec_sel[0]) & 
-                            (df_graf_tec_base['ANO_INT'] <= anos_tec_sel[1])
-                        ]
-
-                        if nre_tec_graf and nre_tec_graf not in ["Todas", "Todos"] and "NO_NRE" in df_graf_tec_base.columns:
-                            df_graf_tec_base = df_graf_tec_base[df_graf_tec_base['NO_NRE'].astype(str).str.strip() == nre_tec_graf]
-                        if mun_tec_graf and mun_tec_graf not in ["Todas", "Todos"]:
-                            df_graf_tec_base = df_graf_tec_base[df_graf_tec_base['NO_MUNICIPIO'].astype(str).str.strip() == mun_tec_graf]
-                        if loc_tec_graf and loc_tec_graf not in ["Todas", "Todos"]:
-                            loc_tg_id = str(loc_tec_graf).split(' - ')[0].strip()
-                            df_graf_tec_base = df_graf_tec_base[df_graf_tec_base['TP_LOCALIZACAO'].astype(str).str.split('.').str[0].str.strip() == loc_tg_id]
-                        if dep_tec_graf:
-                            deps_tg_ids = [str(d.split(' - ')[0]) for d in dep_tec_graf]
-                            df_graf_tec_base = df_graf_tec_base[df_graf_tec_base['TP_DEPENDENCIA'].astype(str).str.split('.').str[0].str.strip().isin(deps_tg_ids)]
-                        if cod_tec_sel_g and cod_tec_sel_g != "Todos":
-                            cod_limpo_g2 = str(cod_tec_sel_g).split('.')[0].strip()
-                            df_graf_tec_base = df_graf_tec_base[df_graf_tec_base['CO_ENTIDADE'].astype(str).str.split('.').str[0].str.strip() == cod_limpo_g2]
-                        if nome_tec_sel_g and nome_tec_sel_g not in ["Todas", "Todos"]:
-                            df_graf_tec_base = df_graf_tec_base[df_graf_tec_base['NO_ENTIDADE'].astype(str).str.strip() == nome_tec_sel_g]
-
-                        if sel_area_graf != "Todas" and "NO_AREA_CURSO_PROFISSIONAL" in df_graf_tec_base.columns:
-                            df_graf_tec_base = df_graf_tec_base[df_graf_tec_base['NO_AREA_CURSO_PROFISSIONAL'].astype(str).str.strip() == sel_area_graf]
-                        if sel_nome_curso_graf != "Todas" and "NO_CURSO_EDUC_PROFISSIONAL" in df_graf_tec_base.columns:
-                            df_graf_tec_base = df_graf_tec_base[df_graf_tec_base['NO_CURSO_EDUC_PROFISSIONAL'].astype(str).str.strip() == sel_nome_curso_graf]
-
                     for titulo_grupo, (selecionados_grupo, opcoes_grupo) in grupos_metricas_tec_graf.items():
                         colunas_grupo = extrair_chaves_por_rotulos(selecionados_grupo, opcoes_grupo)
                         if not colunas_grupo:
@@ -2523,7 +2703,7 @@ with aba_tecnicos:
                             
                             span_tec = raw_max_tec - raw_min_tec
                             step_tec = span_tec / 4.0 if span_tec > 0 else 1.0
-                            min_v_tec = max(0.0, raw_min_tec - step_tec) # Trava o mínimo em 0 no mínimo
+                            min_v_tec = max(0.0, raw_min_tec - step_tec)
                             max_v_tec = raw_max_tec + step_tec
                             dtick_tec = max(1, math.ceil((max_v_tec - min_v_tec) / 6.0))
 
@@ -2883,3 +3063,4 @@ with aba_dic:
                 )
             else:
                 st.warning(f"Arquivo Excel original do ano {ano_selecionado} não foi encontrado na pasta {PASTA_EXCEL_INEP}.")
+```[cite: 4]
