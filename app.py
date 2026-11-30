@@ -3063,4 +3063,3 @@ with aba_dic:
                 )
             else:
                 st.warning(f"Arquivo Excel original do ano {ano_selecionado} não foi encontrado na pasta {PASTA_EXCEL_INEP}.")
-```[cite: 4]
