@@ -1540,7 +1540,7 @@ with aba_escolas:
                     parceira=reg_t_sel,
                     rede=dep_t_sel
                 )
-                st.info(f"🏫 {resumo_t1}")
+                st.info(f"{resumo_t1}")
 
                 st.markdown("---")
                 st.markdown("##### Selecione as métricas que deseja exibir nas tabelas abaixo:")
