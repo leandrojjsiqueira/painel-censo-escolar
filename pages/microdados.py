@@ -1119,48 +1119,61 @@ def converter_df_para_excel(df):
     return output.getvalue()
 
 # =============================================================================
-# CAMINHOS E CARREGAMENTO (APENAS PARQUET LOCAL)
+# CAMINHOS E CARREGAMENTO OTIMIZADOS (LOCAL E STREAMLIT CLOUD)
 # =============================================================================
 
-CAMINHO_ESCOLAS_PARQUET = r"C:\Ferramenta_Censo\v1_super_tabela_escolas.parquet"
-CAMINHO_TECNICOS_PARQUET = (r"C:\Ferramenta_Censo\v2_super_tabela_cursos_tecnicos.parquet")
+CAMINHO_ESCOLAS_PARQUET = str(BASE_DIR / "v1_super_tabela_escolas.parquet")
+CAMINHO_TECNICOS_PARQUET = str(BASE_DIR / "v2_super_tabela_cursos_tecnicos.parquet")
 
-@st.cache_data(show_spinner="A carregar a Super Tabela de Escolas...")
+@st.cache_data(show_spinner="A carregar metadados de escolas para os filtros...")
 def carregar_tabela_escolas(caminho_parquet, data_modificacao):
-  df = pd.read_parquet(caminho_parquet, engine="pyarrow")
-  df.columns = df.columns.str.strip().str.upper()
-  return df
+    con = duckdb.connect()
+    try:
+        sql = f"""
+            SELECT NU_ANO_CENSO, NO_REGIAO, SG_UF, CO_NRE, NO_NRE, 
+                   CO_MUNICIPIO, NO_MUNICIPIO, CO_ENTIDADE, NO_ENTIDADE, 
+                   TP_DEPENDENCIA, TP_LOCALIZACAO, IN_PODER_PUBLICO_PARCERIA 
+            FROM read_parquet('{caminho_parquet}')
+        """
+        df = con.execute(sql).df()
+        df.columns = df.columns.str.strip().str.upper()
+        return df
+    finally:
+        con.close()
 
 @st.cache_data(show_spinner="A carregar a Tabela de Cursos Técnicos...")
 def carregar_tabela_tecnicos(caminho_parquet, data_modificacao):
-  df = pd.read_parquet(caminho_parquet, engine="pyarrow")
-  df.columns = df.columns.str.strip().str.upper()
-  return df
+    con = duckdb.connect()
+    try:
+        df = con.execute(f"SELECT * FROM read_parquet('{caminho_parquet}')").df()
+        df.columns = df.columns.str.strip().str.upper()
+        return df
+    finally:
+        con.close()
 
-# Validação da existência dos arquivos locais
+# Validação da existência dos arquivos na raiz do projeto
 if not os.path.exists(CAMINHO_ESCOLAS_PARQUET) or not os.path.exists(
     CAMINHO_TECNICOS_PARQUET
 ):
-  st.error(
-      "ERRO: Os arquivos Parquet das escolas ou de cursos técnicos não foram"
-      " encontrados em C:\\Ferramenta_Censo\\."
-  )
-  st.stop()
+    st.error(
+        "ERRO: Os arquivos Parquet das escolas ou de cursos técnicos não foram encontrados na raiz do projeto."
+    )
+    st.stop()
 
 DATA_MOD_ESCOLAS = os.path.getmtime(CAMINHO_ESCOLAS_PARQUET)
 DATA_MOD_TECNICOS = os.path.getmtime(CAMINHO_TECNICOS_PARQUET)
 
 try:
-  df_escolas_raw = carregar_tabela_escolas(
-      CAMINHO_ESCOLAS_PARQUET, DATA_MOD_ESCOLAS
-  )
-  df_tecnicos_raw = carregar_tabela_tecnicos(
-      CAMINHO_TECNICOS_PARQUET, DATA_MOD_TECNICOS
-  )
+    df_escolas_raw = carregar_tabela_escolas(
+        CAMINHO_ESCOLAS_PARQUET, DATA_MOD_ESCOLAS
+    )
+    df_tecnicos_raw = carregar_tabela_tecnicos(
+        CAMINHO_TECNICOS_PARQUET, DATA_MOD_TECNICOS
+    )
 except Exception as e:
-  st.error("Erro ao carregar os dados:")
-  st.exception(e)
-  st.stop()
+    st.error("Erro ao carregar os dados:")
+    st.exception(e)
+    st.stop()
 
 
 def extrair_anos_parquet(df, fallback_inicio):
